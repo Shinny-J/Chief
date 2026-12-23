@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Chief</title>
+<style>
+body{margin:0;background:#231b19;color:#ffeed7;display:grid;place-items:center;height:100dvh;overflow:hidden;font:18px system-ui}
+canvas{width:min(100vw,177.7778dvh);height:min(56.25vw,100dvh);outline:none;touch-action:none}
+#status{position:fixed;max-width:85%;text-align:center;pointer-events:none}
+#notice{position:fixed;bottom:0;padding:8px;background:#492b22;font-size:14px}
+</style>
+</head>
+<body>
+<canvas id="unity-canvas" tabindex="0"></canvas>
+<div id="status" role="status">Загружаем кухню…</div>
+<div id="notice" hidden></div>
+<script src="Build/Pikabu.loader.js"></script>
+<script>
+const statusText = document.getElementById("status");
+const notice = document.getElementById("notice");
+const canvas = document.querySelector("canvas");
+const key = "cooking_save";
+let sdk, started = false, locked = false;
+function warn(text, error) {
+    console.warn(text, error);
+    notice.textContent = text;
+    notice.hidden = false;
+}
+function saveError(reason) {
+    if (reason === "REVISION_CONFLICT") {
+        locked = true;
+        warn("Сохранение изменилось на другом устройстве. Перезагрузите игру.", reason);
+    } else {
+        warn("Не удалось сохранить прогресс в облаке. Проверьте соединение.", reason);
+    }
+}
+window.ChiefBridge = {
+    read() {
+        if (!sdk) return null;
+        try {
+            const value = sdk.storage.get(key);
+            return value == null ? "" : typeof value === "string" ? value : JSON.stringify(value);
+        } catch (e) {
+            locked = true;
+            warn("Облако недоступно. Игра запущена локально.", e);
+            return null;
+        }
+    },
+    write(json) {
+        if (!sdk || locked) return;
+        try { sdk.storage.set(key, json); } catch (e) { saveError(e); }
+    },
+    async flush() {
+        if (!sdk || locked) return;
+        try {
+            const result = await sdk.storage.flush();
+            if (!result.success) saveError(result.reason);
+        } catch (e) { saveError(e); }
+    },
+    ready() {
+        if (started) return;
+        started = true;
+        statusText.hidden = true;
+        if (sdk) {
+            try { sdk.gameStarted(); } catch (e) { console.warn(e); }
+        }
+    }
+};
+document.addEventListener("visibilitychange", () => {
+    if (document.hidden) window.ChiefBridge.flush();
+});
+async function connect() {
+    if (window.self === window.top) return;
+    const script = document.createElement("script");
+    script.src = "https://games.pikabu.ru/sdk/sdk.js";
+    const load = new Promise((resolve, reject) => {
+        script.onload = () => resolve(window.PkbSDK.init());
+        script.onerror = reject;
+        document.head.appendChild(script);
+    });
+    let timer;
+    try {
+        sdk = await Promise.race([load, new Promise((_, reject) => {
+            timer = setTimeout(() => reject(Error("SDK timeout")), 10000);
+        })]);
+        sdk.on("storageSaveError", saveError);
+    } catch (e) {
+        sdk = null;
+        warn("Пикабу недоступен. Прогресс сохранится только в этом браузере.", e);
+    } finally { clearTimeout(timer); }
+}
+connect().then(() => createUnityInstance(canvas, {
+    dataUrl: "Build/Pikabu.data",
+    frameworkUrl: "Build/Pikabu.framework.js",
+    codeUrl: "Build/Pikabu.wasm",
+    streamingAssetsUrl: "StreamingAssets",
+    companyName: "DefaultCompany",
+    productName: "Chief",
+    productVersion: "1.0",
+    devicePixelRatio: Math.min(window.devicePixelRatio || 1, 2)
+}, p => { statusText.textContent = "Загружаем кухню… " + Math.round(p * 100) + "%"; }))
+.catch(e => {
+    console.error(e);
+    statusText.hidden = false;
+    statusText.textContent = "Не удалось загрузить игру. Обновите страницу.";
+});
+</script>
+</body>
+</html>
